@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Spot Hunt</title>
+<style>
+  :root { --bg:#10151c; --card:#1a222c; --fg:#f2f5f8; --mut:#8a97a6; --acc:#4cd6a0; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; background:var(--bg); color:var(--fg);
+         font:16px/1.4 -apple-system, system-ui, sans-serif; text-align:center;
+         padding:env(safe-area-inset-top) 16px env(safe-area-inset-bottom); transition:background .15s; }
+  main { max-width:420px; margin:0 auto; padding-bottom:40px; }
+  h1 { margin:22px 0 4px; } h2 { margin:8px 0; }
+  p, .mut { color:var(--mut); margin:6px 0; }
+  button { font:inherit; font-weight:600; padding:14px 22px; border:0; border-radius:12px;
+           background:var(--acc); color:#06231a; margin:6px 4px; }
+  button.alt { background:#27313d; color:var(--fg); }
+  button:disabled { opacity:.5; }
+  input, select { font:inherit; width:100%; padding:12px; border-radius:10px; border:1px solid #2c3947;
+                  background:var(--card); color:var(--fg); }
+  label { display:block; text-align:left; margin:12px 0 4px; color:var(--mut); font-size:14px; }
+  .card { background:var(--card); border-radius:14px; padding:12px 16px; margin:12px 0; text-align:left; }
+  .row { display:flex; justify-content:space-between; padding:4px 0; }
+  .hide { display:none; }
+  #code { font-size:56px; font-weight:800; letter-spacing:6px; color:var(--acc); }
+  #dist { font-size:72px; font-weight:800; margin:6px 0 0; }
+  #msg { font-size:20px; min-height:28px; }
+  #time { font-size:30px; font-weight:700; }
+  .r { color:#ff6b6b } .b { color:#6ab0ff } .g { color:#4cd6a0 } .o { color:#ffb454 }
+  #err { color:#ff8a80; min-height:22px; }
+  .pad button { padding:10px 16px; }
+</style>
+</head>
+<body>
+<main>
+
+<!-- HOME -->
+<section id="home">
+  <h1>Spot Hunt</h1>
+  <p>Find hidden GPS spots before everyone else.</p>
+  <label>Your nickname</label><input id="name" maxlength="16" placeholder="Nickname (no real names)">
+  <label>Game code (to join)</label><input id="joinCode" inputmode="numeric" maxlength="4" placeholder="4-digit code">
+  <button id="joinBtn">Join game</button>
+  <button id="hostBtn" class="alt">Host a game</button>
+  <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="sim" style="width:auto"> Test mode (fake GPS, for trying it at a desk)</label>
+</section>
+
+<!-- HOST SETUP -->
+<section id="setup" class="hide">
+  <h2>Game settings</h2>
+  <label>Game type</label>
+  <select id="mode"><option value="timed">Timed: most points when time runs out</option><option value="race">Race: first to a points target</option></select>
+  <div id="timedBox"><label>Time limit (minutes)</label><input id="minutes" type="number" min="1" max="120" value="10"></div>
+  <div id="raceBox" class="hide"><label>Points to win</label><input id="target" type="number" min="1" max="500" value="10"></div>
+  <label>Teams</label>
+  <select id="teams"><option value="0">Everyone for themselves</option><option value="2">2 teams</option><option value="3">3 teams</option><option value="4">4 teams</option></select>
+  <label>Play area radius (feet)</label><input id="field" type="number" min="60" max="1500" value="200">
+  <label>Spots hidden at once</label><input id="spots" type="number" min="1" max="30" value="10">
+  <label>Claim radius (feet, smaller = harder, min 5)</label><input id="claim" type="number" min="5" max="60" value="15">
+  <p>GPS is usually only accurate to about 10–16 ft, so 15 ft is a good start.</p>
+  <button id="createBtn">Create game</button>
+  <button class="alt" id="backBtn">Back</button>
+</section>
+
+<!-- LOBBY -->
+<section id="lobby" class="hide">
+  <p>Game code</p><div id="code">----</div>
+  <p id="lobbyInfo"></p>
+  <div class="card" id="lobbyPlayers"></div>
+  <p id="gpsStatus"></p>
+  <button id="startBtn" class="hide">Start game</button>
+  <p id="waitMsg" class="hide">Waiting for the host to start…</p>
+</section>
+
+<!-- GAME -->
+<section id="game" class="hide">
+  <div id="time"></div>
+  <div id="score" style="font-size:22px;font-weight:700"></div>
+  <div id="dist">--</div>
+  <div id="msg">Searching…</div>
+  <div class="mut" id="stats"></div>
+  <div class="card" id="board"></div>
+  <div class="card mut" id="log"></div>
+  <div id="simpad" class="pad hide">
+    <p>Test mode: walk
+      <select id="step" style="width:auto"><option>5</option><option>20</option><option>50</option></select> ft per tap</p>
+    <button class="alt" data-d="0,1">N</button><br>
+    <button class="alt" data-d="-1,0">W</button><button class="alt" data-d="1,0">E</button><br>
+    <button class="alt" data-d="0,-1">S</button>
+  </div>
+  <button id="endBtn" class="alt hide">End game now</button>
+</section>
+
+<!-- RESULTS -->
+<section id="results" class="hide">
+  <h1>Game over</h1>
+  <h2 id="winner"></h2>
+  <div class="card" id="finalBoard"></div>
+  <button id="againBtn">Back to start</button>
+</section>
+
+<p id="err"></p>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const TEAM_CLS = ['r','b','g','o'], TEAM_NAMES = ['Red','Blue','Green','Orange'];
+const FT = 0.3048;
+
+let S = null;                 // latest game snapshot
+let code = null, pid = null, hostKey = null, myTeam = 0;
+let pos = null, acc = null, sim = false, watchId = null, audio = null, lastBuzz = 0, clockSkew = 0;
+let es = null, posTimer = null, ui = 'home', lastDist = null;
+
+function show(id) {
+  for (const s of ['home','setup','lobby','game','results']) $(s).classList.toggle('hide', s !== id);
+  ui = id; $('err').textContent = '';
+}
+async function api(path, body) {
+  try {
+    const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return await r.json();
+  } catch (e) { return { error: 'Cannot reach the server.' }; }
+}
+
+// ---------- Sound / buzz ----------
+function unlockAudio() { try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch (e) {} }
+function beep(freq, ms) {
+  try {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = freq; g.gain.value = 0.2; o.connect(g); g.connect(audio.destination);
+    o.start(); o.stop(audio.currentTime + ms / 1000);
+  } catch (e) {}
+}
+function buzz(ms) {
+  if (navigator.vibrate) navigator.vibrate(ms);     // Android only; iPhone Safari ignores it
+  document.body.style.background = '#2a5a45'; setTimeout(() => document.body.style.background = '', 120);
+  beep(ms > 200 ? 880 : 520, ms);
+}
+
+// ---------- Location ----------
+function startGPS() {
+  if (sim) { pos = pos || { lat: 37.7749, lon: -122.4194 }; acc = 3; $('simpad').classList.remove('hide'); return Promise.resolve(); }
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) return reject(new Error('Location is not available on this device.'));
+    let first = true;
+    watchId = navigator.geolocation.watchPosition(p => {
+      pos = { lat: p.coords.latitude, lon: p.coords.longitude }; acc = p.coords.accuracy;
+      if (first) { first = false; resolve(); }
+    }, e => { if (first) reject(new Error('Location blocked: ' + e.message + '. Allow location access (needs https).')); },
+    { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+  });
+}
+function offset(p, e, n) {
+  const mLat = 111320, mLon = 111320 * Math.cos(p.lat * Math.PI / 180);
+  return { lat: p.lat + n * FT / mLat, lon: p.lon + e * FT / mLon };
+}
+$('simpad').onclick = e => {
+  const d = e.target.dataset.d; if (!d || !pos) return;
+  const [dx, dy] = d.split(',').map(Number), st = Number($('step').value);
+  pos = offset(pos, dx * st, dy * st); sendPos();
+};
+
+async function sendPos() {
+  if (!pos || !pid) return;
+  const r = await api('/api/pos', { code, pid, lat: pos.lat, lon: pos.lon, acc });
+  if (r.error === 'gone') { return leave('The game is no longer available.'); }
+  if (r.claimed) {
+    if (navigator.vibrate) navigator.vibrate([200, 80, 200, 80, 400]);
+    beep(660, 150); setTimeout(() => beep(990, 300), 180);
+    $('msg').textContent = 'Spot found! +1'; lastDist = null; return;
+  }
+  if (S && S.phase === 'playing' && r.dist != null) feedback(r.dist);
+}
+function feedback(d) {
+  lastDist = d;
+  const claim = S.settings.claimFt, buzzFt = Math.max(40, claim * 3);
+  $('dist').textContent = d + ' ft';
+  $('stats').textContent = 'GPS accuracy: ±' + (acc == null ? '?' : Math.round(acc / FT) + ' ft');
+  if (d <= buzzFt) {
+    $('msg').textContent = d < buzzFt / 2 ? 'Burning hot!' : 'Getting warm…';
+    const gap = 250 + (d / buzzFt) * 1000, now = Date.now();
+    if (now - lastBuzz > gap) { lastBuzz = now; buzz(d < buzzFt / 2 ? 250 : 120); }
+  } else $('msg').textContent = d < 100 ? 'Cool' : 'Cold';
+}
+
+// ---------- Game flow ----------
+async function enter(c, p, key, team) {
+  code = c; pid = p; hostKey = key; myTeam = team;
+  sessionStorage.setItem('sh', JSON.stringify({ code, pid, hostKey, team, sim }));
+  es = new EventSource('/api/events?code=' + code);
+  es.onmessage = m => onState(JSON.parse(m.data));
+  es.onerror = () => { if (es.readyState === 2) leave('Lost connection to the game.'); };
+  posTimer = setInterval(sendPos, 1500);
+  show('lobby');
+}
+function leave(msg) {
+  if (es) es.close(); clearInterval(posTimer); if (watchId != null) navigator.geolocation.clearWatch(watchId);
+  sessionStorage.removeItem('sh'); pid = code = null; show('home'); $('err').textContent = msg || '';
+}
+
+function onState(s) {
+  S = s; clockSkew = s.now - Date.now();
+  if (s.phase === 'lobby') renderLobby();
+  else if (s.phase === 'playing') { if (ui !== 'game') { show('game'); $('endBtn').classList.toggle('hide', !hostKey); } renderGame(); }
+  else renderResults();
+}
+function teamTag(t) { return '<span class="' + TEAM_CLS[t] + '">' + TEAM_NAMES[t] + '</span>'; }
+function renderLobby() {
+  $('code').textContent = S.code;
+  const st = S.settings;
+  $('lobbyInfo').textContent = (st.mode === 'timed' ? st.minutes + ' minute game' : 'First to ' + st.targetPoints + ' points') +
+    (st.teams ? ' · ' + st.teams + ' teams' : ' · individual') + ' · claim within ' + st.claimFt + ' ft';
+  $('lobbyPlayers').innerHTML = '<div class="mut">Players (' + S.players.length + ')</div>' +
+    S.players.map(p => '<div class="row"><span>' + esc(p.name) + (p.id === pid ? ' (you)' : '') + '</span><span>' + (st.teams ? teamTag(p.team) : '') + '</span></div>').join('');
+  $('gpsStatus').textContent = pos ? 'GPS locked' + (acc ? ' (±' + Math.round(acc / FT) + ' ft)' : '') : 'Waiting for GPS…';
+  $('startBtn').classList.toggle('hide', !hostKey);
+  $('waitMsg').classList.toggle('hide', !!hostKey);
+}
+function boardHTML() {
+  const rows = S.settings.teams
+    ? S.teams.map((t, i) => ({ n: teamTag(i) + ' team', s: t.score })).sort((a, b) => b.s - a.s)
+    : S.players.map(p => ({ n: esc(p.name) + (p.id === pid ? ' (you)' : ''), s: p.score })).sort((a, b) => b.s - a.s);
+  return rows.map(r => '<div class="row"><span>' + r.n + '</span><b>' + r.s + '</b></div>').join('');
+}
+function renderGame() {
+  const me = S.players.find(p => p.id === pid);
+  $('score').textContent = me ? 'Your points: ' + me.score : '';
+  $('board').innerHTML = boardHTML();
+  $('log').innerHTML = S.log.slice().reverse().map(esc).join('<br>') || 'No spots found yet';
+  if (S.settings.mode === 'race') $('time').textContent = 'First to ' + S.settings.targetPoints;
+}
+setInterval(() => {
+  if (S && S.phase === 'playing' && S.endsAt) {
+    const left = Math.max(0, Math.round((S.endsAt - (Date.now() + clockSkew)) / 1000));
+    $('time').textContent = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
+  }
+}, 500);
+function renderResults() {
+  show('results');
+  $('winner').innerHTML = S.winner === 'Tie' || S.winner === 'No winner' ? S.winner : 'Winner: ' + esc(S.winner);
+  $('finalBoard').innerHTML = boardHTML();
+  if (es) es.close(); clearInterval(posTimer);
+  if (watchId != null) navigator.geolocation.clearWatch(watchId);
+  sessionStorage.removeItem('sh');
+}
+
+// ---------- Buttons ----------
+async function begin(startFn) {
+  unlockAudio(); sim = $('sim').checked; $('err').textContent = 'Getting your location…';
+  try { await startGPS(); } catch (e) { $('err').textContent = e.message; return; }
+  await startFn();
+}
+$('joinBtn').onclick = () => begin(async () => {
+  const name = $('name').value.trim() || 'Player';
+  const r = await api('/api/join', { code: $('joinCode').value.trim(), name });
+  if (r.error) { $('err').textContent = r.error; return; }
+  enter($('joinCode').value.trim(), r.pid, null, r.team);
+});
+$('hostBtn').onclick = () => show('setup');
+$('backBtn').onclick = () => show('home');
+$('mode').onchange = () => {
+  $('timedBox').classList.toggle('hide', $('mode').value !== 'timed');
+  $('raceBox').classList.toggle('hide', $('mode').value !== 'race');
+};
+$('createBtn').onclick = () => begin(async () => {
+  const c = await api('/api/create', {
+    mode: $('mode').value, minutes: $('minutes').value, targetPoints: $('target').value, teams: $('teams').value,
+    fieldFt: $('field').value, claimFt: $('claim').value, spotCount: $('spots').value });
+  if (c.error) { $('err').textContent = c.error; return; }
+  const j = await api('/api/join', { code: c.code, name: $('name').value.trim() || 'Host' });
+  if (j.error) { $('err').textContent = j.error; return; }
+  enter(c.code, j.pid, c.hostKey, j.team);
+});
+$('startBtn').onclick = async () => {
+  const r = await api('/api/start', { code, hostKey });
+  if (r.error) $('err').textContent = r.error;
+};
+$('endBtn').onclick = () => api('/api/end', { code, hostKey });
+$('againBtn').onclick = () => location.reload();
+
+// Rejoin after a page refresh
+try {
+  const saved = JSON.parse(sessionStorage.getItem('sh') || 'null');
+  if (saved) { sim = saved.sim; startGPS().then(() => enter(saved.code, saved.pid, saved.hostKey, saved.team)).catch(() => {}); }
+} catch (e) {}
+</script>
+</body>
+</html>
